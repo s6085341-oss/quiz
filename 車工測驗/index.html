@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<title>工科賽車工學科測驗</title>
+<style>
+  body { font-family: "Microsoft JhengHei", sans-serif; background: #f0f4f8; margin: 0; padding: 20px; }
+  .top-bar { max-width: 900px; margin: 0 auto 20px auto; background: #0056b3; color: white; padding: 15px 25px; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+  select { padding: 8px 12px; font-size: 1em; border-radius: 5px; border: none; font-weight: bold; color: #0056b3; }
+  .container { max-width: 900px; margin: auto; display: flex; gap: 20px; flex-wrap: wrap; }
+  .quiz-box { flex: 2; min-width: 300px; background: white; padding: 25px; border-radius: 10px; }
+  .nav-box { flex: 1; min-width: 220px; background: white; padding: 20px; border-radius: 10px; }
+  .header { display: flex; justify-content: space-between; border-bottom: 2px solid #0056b3; padding-bottom: 10px; margin-bottom: 20px; color: #0056b3; font-weight: bold; }
+  .question { font-size: 1.2em; margin-bottom: 20px; line-height: 1.6; }
+  .option { display: block; padding: 12px 15px; margin-bottom: 10px; border: 1px solid #ccc; border-radius: 6px; cursor: pointer; }
+  .option.selected { background: #cce5ff; border-color: #0056b3; font-weight: bold; }
+  .option.correct { background: #d4edda; border-color: #28a745; }
+  .option.wrong { background: #f8d7da; border-color: #dc3545; }
+  .controls { display: flex; justify-content: space-between; margin-top: 25px; gap: 10px; }
+  button.btn { padding: 10px 18px; border: none; border-radius: 5px; background: #0056b3; color: white; font-size: 1em; cursor: pointer; }
+  button.btn:disabled { background: #ccc; }
+  .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 15px; }
+  .grid-btn { padding: 8px; text-align: center; border: 1px solid #ccc; border-radius: 4px; cursor: pointer; }
+  .grid-btn.answered { background: #0056b3; color: white; }
+  .grid-btn.active { border: 2px solid #ff9800; font-weight: bold; }
+  .grid-btn.ok { background: #28a745; color: white; }
+  .grid-btn.no { background: #dc3545; color: white; }
+  #result { margin-top: 20px; padding: 15px; background: #fff3cd; border-radius: 6px; display: none; }
+</style>
+</head>
+<body>
+<div class="top-bar">
+  <h2 style="margin:0; font-size:1.3em;">工科賽「車工」學科測驗</h2>
+  <div>
+    <select id="mode-sel" onchange="changeMode()"></select>
+    <button class="btn" style="background:#dc3545; padding:8px 12px; font-size:0.9em;" onclick="clearWrong()">清空錯題</button>
+  </div>
+</div>
+<div class="container">
+  <div class="quiz-box">
+    <div class="header">
+      <span id="q-info">載入中</span>
+      <span id="timer">50:00</span>
+    </div>
+    <div id="q-text" class="question">正在讀取題庫...</div>
+    <div id="opts"></div>
+    <div class="controls">
+      <button id="prev-b" class="btn" onclick="move(-1)">上一題</button>
+      <div>
+        <button id="sub-b" class="btn" style="background:#28a745;" onclick="submitExam()">交卷</button>
+        <button id="rst-b" class="btn" style="background:#6c757d; display:none;" onclick="startNew()">再測一次</button>
+      </div>
+      <button id="next-b" class="btn" onclick="move(1)">下一題</button>
+    </div>
+    <div id="result"></div>
+  </div>
+  <div class="nav-box">
+    <div style="font-weight:bold;">題號導覽</div>
+    <div id="grid" class="grid"></div>
+  </div>
+</div>
+<script src="data.js"></script>
+<script>
+var mode = "R40", list = [], idx = 0, ansArr = [], done = false, sec = 3000, WKEY = "car_wrong_v1";
+function getW() { try { return JSON.parse(localStorage.getItem(WKEY)) || []; } catch(e) { return []; } }
+function setW(v) { try { localStorage.setItem(WKEY, JSON.stringify(v)); } catch(e) {} }
+function shuf(a) { var b = a.slice(); for (var i = b.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t = b[i]; b[i] = b[j]; b[j] = t; } return b; }
+function pick40() {
+  var tf = [], mc = [];
+  Object.keys(quizDatabase).forEach(function(y) {
+    quizDatabase[y].forEach(function(it) {
+      var item = { q: "【" + y + "】" + it.q, options: it.options, ans: it.ans };
+      (it.options.length === 2 ? tf : mc).push(item);
+    });
+  });
+  return shuf(tf).slice(0, 20).concat(shuf(mc).slice(0, 20));
+}
+function initUI() {
+  if (typeof quizDatabase === "undefined") { document.getElementById("q-text").innerText = "找不到 quizDatabase，請檢查 data.js。"; return; }
+  var sel = document.getElementById("mode-sel"); sel.innerHTML = "";
+  var add = function(v, t) { var o = document.createElement("option"); o.value = v; o.text = t; sel.add(o); };
+  add("R40", "全年度隨機40題(20是非+20選擇)");
+  add("WRONG", "錯題本 (" + getW().length + "題)");
+  Object.keys(quizDatabase).forEach(function(y) { add(y, y + " (" + quizDatabase[y].length + "題)"); });
+  sel.value = mode; loadList();
+}
+function loadList() {
+  if (mode === "R40") list = pick40();
+  else if (mode === "WRONG") list = getW();
+  else list = quizDatabase[mode].map(function(it) { return { q: "【" + mode + "】" + it.q, options: it.options, ans: it.ans }; });
+  idx = 0; ansArr = new Array(list.length).fill(null); done = false; sec = 3000;
+  document.getElementById("result").style.display = "none";
+  document.getElementById("sub-b").style.display = "inline-block";
+  document.getElementById("sub-b").disabled = (list.length === 0);
+  document.getElementById("rst-b").style.display = "none";
+  draw();
+}
+function changeMode() { mode = document.getElementById("mode-sel").value; loadList(); }
+function startNew() { loadList(); }
+function clearWrong() { setW([]); initUI(); }
+function draw() {
+  if (list.length === 0) {
+    document.getElementById("q-info").innerText = "無題目";
+    document.getElementById("q-text").innerText = "目前沒有題目，請切換其他模式。";
+    document.getElementById("opts").innerHTML = ""; document.getElementById("grid").innerHTML = "";
+    document.getElementById("prev-b").disabled = true; document.getElementById("next-b").disabled = true; return;
+  }
+  var cur = list[idx];
+  document.getElementById("q-info").innerText = "第 " + (idx + 1) + " / " + list.length + " 題";
+  document.getElementById("q-text").innerText = cur.q;
+  var opts = document.getElementById("opts"); opts.innerHTML = "";
+  cur.options.forEach(function(op, k) {
+    var d = document.createElement("div"); d.className = "option"; d.innerText = op;
+    if (!done) {
+      if (ansArr[idx] === k) d.classList.add("selected");
+      d.onclick = function() { ansArr[idx] = k; draw(); };
+    } else {
+      if (k === cur.ans) d.classList.add("correct");
+      else if (ansArr[idx] === k) d.classList.add("wrong");
+    }
+    opts.appendChild(d);
+  });
+  document.getElementById("prev-b").disabled = (idx === 0);
+  document.getElementById("next-b").disabled = (idx === list.length - 1);
+  var g = document.getElementById("grid"); g.innerHTML = "";
+  list.forEach(function(item, k) {
+    var b = document.createElement("div"); b.className = "grid-btn";
+    if (!done) { if (ansArr[k] !== null) b.classList.add("answered"); }
+    else { b.classList.add(ansArr[k] === item.ans ? "ok" : "no"); }
+    if (k === idx) b.classList.add("active");
+    b.innerText = k + 1; b.onclick = function() { idx = k; draw(); }; g.appendChild(b);
+  });
+}
+function move(s) { idx += s; draw(); }
+function submitExam() {
+  done = true; var right = 0, wb = getW();
+  list.forEach(function(q, k) {
+    var ok = (ansArr[k] === q.ans), pos = wb.findIndex(function(x) { return x.q === q.q; });
+    if (ok) { right++; if (mode === "WRONG" && pos !== -1) wb.splice(pos, 1); }
+    else if (pos === -1) wb.push(q);
+  });
+  setW(wb); initUI();
+  var r = document.getElementById("result"); r.style.display = "block";
+  r.innerHTML = "答對 <b>" + right + "</b> / " + list.length + " 題，分數：<b>" + Math.round((right / list.length) * 100) + " 分</b>";
+  document.getElementById("sub-b").style.display = "none";
+  document.getElementById("rst-b").style.display = "inline-block";
+  draw();
+}
+setInterval(function() {
+  if (done || sec <= 0 || list.length === 0) return;
+  sec--;
+  document.getElementById("timer").innerText = String(Math.floor(sec / 60)).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0");
+}, 1000);
+initUI();
+</script>
+</body>
+</html>
